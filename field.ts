@@ -1,5 +1,5 @@
 export type Point = [number, number];
-type Row = [number, number, number, ...(number | null)[][]];
+export type Row = [number, number, number, ...(number | null)[][]];
 export type Event = [number, string, number];
 export interface Data {
   cycle: number;
@@ -17,14 +17,40 @@ export interface Data {
   sun: Point[];
   [station: `${number}` | `ACT${number}`]: Event[] | undefined;
 }
-export const layers = ["Currents", "Waves", "Period", "Wind", "Water temp"];
-export const units = ["kt", "ft", "s", "kt", "°F"];
+export const layers = [
+  "Currents",
+  "Waves",
+  "Swell period",
+  "Wind",
+  "Water temp",
+  "Swell",
+  "Energy",
+  "Seafloor",
+  "Wave period",
+];
+export const layerOrder = [5, 2, 6, 7, 1, 8, 3, 0, 4];
+export const isSwell = (l: number) => l === 5 || l === 2 || l === 6;
+// Linear wave theory. Hs in feet to mean energy per unit sea area in kJ/m².
+export const energy = (ft: number) =>
+  (1025 * 9.81 * (ft * 0.3048) ** 2) / 16000;
+export const wavelength = (seconds: number) =>
+  (9.81 * seconds ** 2) / (2 * Math.PI);
+export const compass = (a: number) =>
+  ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(a / 45) % 8];
+export const fromAngle = (s?: Sample) =>
+  s && Math.hypot(s.u, s.n) > 0.001 ? bearing(-s.u, -s.n) : undefined;
+
+export const units = ["kt", "ft", "s", "kt", "°F", "ft", "kJ/m²", "m", "s"];
 export const scales = [
   [0, 0.2, 0.4, 0.6, 0.8, 1],
   [0, 3, 6, 9, 12, 15],
   [0, 4, 8, 12, 16, 20],
   [0, 7, 14, 21, 28, 35],
   [30, 40, 50, 60, 70, 80],
+  [0, 3, 6, 9, 12, 15],
+  [0, 2, 4, 6, 8, 10],
+  [-100, -60, -30, -15, -5, 0],
+  [0, 4, 8, 12, 16, 20],
 ];
 export const palette = [
   "#182e68",
@@ -90,9 +116,18 @@ export function field(d: Data, t: number, l: number): Field {
   }
   const points = new Map<string, number[]>();
   for (const [x, y, start, ...series] of (l === 3 ? d.wind : d.marine) || []) {
-    const [v, dir, extra, temp] = series.map((row) => row[(t - start) / 3600]);
-    const value = l === 4 ? temp : l === 2 ? extra : v;
-    if (value == null || (dir == null && l !== 4)) continue;
+    const i = (t - start) / 3600;
+    const offset = isSwell(l) ? 4 : 0;
+    const v = series[offset]?.[i],
+      dir = series[offset + 1]?.[i],
+      extra = series[offset + 2]?.[i];
+    const value = l === 4 ? series[3]?.[i] : l === 2 || l === 8 ? extra : v;
+    if (
+      value == null ||
+      (dir == null && l !== 4) ||
+      ((l === 2 || l === 8) && !v)
+    )
+      continue;
     points.set(x + "," + y, [
       x,
       y,
@@ -122,7 +157,14 @@ export function field(d: Data, t: number, l: number): Field {
       extra += p * row[5];
     }
     if (!w || min > 0.009) return;
-    return { value: value / w, u: u / w, n: n / w, extra: extra / w };
+    value /= w;
+    return {
+      value: l === 6 ? energy(value) : value,
+      u: u / w,
+      n: n / w,
+      extra: extra / w,
+      alpha: Math.min(1, (0.009 - min) / 0.002),
+    };
   };
 }
 export const format = (s: number, opts: Intl.DateTimeFormatOptions) =>
@@ -136,11 +178,40 @@ export const day = (s: number) =>
   format(s, { weekday: "short", month: "short", day: "numeric" });
 export function tide(events: Event[], t: number) {
   const i = events.findIndex((e) => e[0] >= t);
-  if (i <= 0) return;
+  if (i < 0) return;
+  if (events[i][0] === t) return events[i][2];
+  if (i === 0) return;
   const a = events[i - 1],
     b = events[i];
   return (
     a[2] +
     ((b[2] - a[2]) * (1 - Math.cos((Math.PI * (t - a[0])) / (b[0] - a[0])))) / 2
   );
+}
+
+// Coastal guide views always show the specified offshore grid cell.
+// Do not interpolate across a headland or silently switch stations.
+export function offshore(
+  d: Data,
+  t: number,
+  [lon, lat]: Point,
+  swell: boolean,
+): Sample | undefined {
+  const row = d.marine?.find(
+    ([x, y]) => Math.abs(x - lon) < 0.001 && Math.abs(y - lat) < 0.001,
+  );
+  if (!row) return;
+  const [, , start, ...series] = row,
+    off = swell ? 4 : 0,
+    i = (t - start) / 3600;
+  const value = series[off]?.[i],
+    dir = series[off + 1]?.[i],
+    extra = series[off + 2]?.[i];
+  if (value == null) return;
+  return {
+    value,
+    u: dir == null || !value ? 0 : -Math.sin(dir * rad),
+    n: dir == null || !value ? 0 : -Math.cos(dir * rad),
+    extra: value ? (extra ?? undefined) : undefined,
+  };
 }

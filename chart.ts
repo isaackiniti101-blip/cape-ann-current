@@ -1,16 +1,18 @@
 import { zoom, zoomIdentity, ZoomTransform } from "d3-zoom";
 import { select } from "d3-selection";
-import { Data, field, Point, project, invert, scales, palette } from "./field";
-export type Place = [string, number, number];
-export const places: Place[] = [
-  ["Annisquam River", -70.681, 42.654],
-  ["Goose Cove", -70.662, 42.647],
-  ["Blynman Canal", -70.6734, 42.6104],
-  ["Gloucester Harbor", -70.662, 42.598],
-  ["Rockport Harbor", -70.608, 42.66],
-  ["Thacher Island", -70.567, 42.639],
-  ["Halibut Point", -70.633, 42.697],
-];
+import {
+  Data,
+  field,
+  Point,
+  project,
+  invert,
+  scales,
+  palette,
+  isSwell,
+} from "./field";
+import { Place, areas, areaFor } from "./coast";
+import { Terrain } from "./terrain";
+export type { Place } from "./coast";
 const labels: [string, number, number, number, number?][] = [
   ["Gloucester", -70.661, 42.618, 18],
   ["Rockport", -70.618, 42.656, 16],
@@ -25,16 +27,13 @@ const labels: [string, number, number, number, number?][] = [
   ["Ipswich", -70.84, 42.68, 15],
   ["Beverly", -70.88, 42.554, 15],
   ["Salem", -70.895, 42.52, 16],
-  ["Halibut Point", -70.633, 42.697, 0],
   ["Thacher Island", -70.567, 42.639, 0],
   ["Eastern Point", -70.664, 42.58, 0],
-  ["Straitsmouth I.", -70.588, 42.666, 0, 0.17],
   ["G U L F   O F   M A I N E", -70.494, 42.675, -1],
   ["I P S W I C H   B A Y", -70.728, 42.702, -1],
   ["M A S S A C H U S E T T S   B A Y", -70.64, 42.533, -1],
   ["Gloucester Harbor", -70.662, 42.599, -2, 0.15],
   ["Sandy Bay", -70.601, 42.677, -2, 0.16],
-  ["Good Harbor Beach", -70.627, 42.625, 0, 0.24],
   ["Goose Cove", -70.662, 42.647, 0, 0.24],
 ];
 const texture = document.createElement("canvas"),
@@ -51,6 +50,8 @@ const lut = Array.from({ length: 501 }, (_, i) => {
 });
 export class Chart {
   paths: Record<string, Path2D> = {};
+  terrain = new Terrain();
+  markers: [Place, number, number, number, number][] = [];
   base = document.createElement("canvas");
   ctx = this.base.getContext("2d")!;
   flow = document.createElement("canvas");
@@ -75,8 +76,16 @@ export class Chart {
     public node: HTMLDivElement,
     public pick: (p?: Place) => void,
     public ready: () => void,
+    public onTerrain: (ok: boolean) => void,
   ) {
     node.append(this.base, this.flow);
+    this.terrain
+      .load()
+      .then(() => {
+        this.onTerrain(true);
+        this.queue();
+      })
+      .catch(() => this.onTerrain(false));
     this.zoom
       .on("zoom", (e) => {
         this.view = e.transform;
@@ -87,13 +96,29 @@ export class Chart {
       .call(this.zoom)
       .on("click", (e) => {
         const [x, y] = this.view.invert([e.clientX, e.clientY]);
-        const known = [...this.saved, ...places].find(([, a, b]) => {
-          const [i, j] = project(a, b);
-          return Math.hypot(i - x, j - y) * this.view.k < 14;
-        });
+        const known =
+          this.markers.find(
+            ([, a, b, u, v]) =>
+              e.clientX >= a &&
+              e.clientX <= u &&
+              e.clientY >= b &&
+              e.clientY <= v,
+          )?.[0] ??
+          [...this.saved, ...areas.map((a) => a.point)]
+            .sort((a, b) => {
+              const dist = ([, lon, lat]: Place) => {
+                const [u, v] = project(lon, lat);
+                return Math.hypot(u - x, v - y);
+              };
+              return dist(a) - dist(b);
+            })
+            .find(([, a, b]) => {
+              const [i, j] = project(a, b);
+              return Math.hypot(i - x, j - y) * this.view.k < 14;
+            });
         if (known) {
           this.pick(known);
-          if (this.w < 680) this.reveal(known);
+          this.focus(known);
         } else if (this.contains("sea", [x, y])) {
           const pt: Place = ["Map point", ...invert(x, y)];
           this.pick(pt);
@@ -137,18 +162,28 @@ export class Chart {
   home() {
     const { w, h } = this,
       small = w < 680;
+    const header =
+      document.querySelector(".guide")?.getBoundingClientRect().bottom || 100;
+    const bottom =
+      document.querySelector("footer")?.getBoundingClientRect().top || h - 128;
+    const top = small ? header + 18 : h <= 500 ? 45 : header + 5;
+    const margin = small ? bottom - 44 : bottom - 32;
     const k = Math.min(
-      w / (small ? 8200 : 13500),
-      h / (h < 500 ? 11000 : 10500),
+      w / (small ? 7700 : 12400),
+      Math.max(120, margin - top) / 8300,
     );
     this.zoom.scaleExtent([Math.max(w, h) / 32500, 1.4]).translateExtent([
       [0, 0],
       [32768, 32768],
     ]);
-    this.go(project(small ? -70.643 : -70.647, 42.637), k, h * 0.45);
+    this.go(
+      project(-70.65, 42.635),
+      Math.max(k, Math.max(w, h) / 32500),
+      (top + margin) / 2,
+    );
   }
-  go([x, y]: Point, k: number, cy: number) {
-    const t = zoomIdentity.translate(this.w / 2 - k * x, cy - k * y).scale(k);
+  go([x, y]: Point, k: number, cy: number, cx = this.w / 2) {
+    const t = zoomIdentity.translate(cx - k * x, cy - k * y).scale(k);
     this.zoom.transform(
       select(this.node),
       this.zoom.constrain()(
@@ -162,13 +197,18 @@ export class Chart {
     );
   }
   reveal([, x, y]: Place) {
-    this.go(project(x, y), this.view.k, this.h * 0.24);
+    this.go(project(x, y), this.view.k, this.h * 0.22);
   }
   focus([, x, y]: Place) {
     this.go(
       project(x, y),
-      Math.max(0.17, this.view.k),
-      this.w < 680 ? this.h * 0.24 : this.h * 0.39,
+      Math.max(0.21, this.view.k),
+      this.w < 680 && this.h > 500
+        ? Math.max(this.h * 0.22, Math.min(165, this.h * 0.25))
+        : this.h * 0.42,
+      this.w < 680 && this.h > 500
+        ? this.w / 2
+        : this.w / 2 + Math.min(185, this.w * 0.23),
     );
   }
   change(factor: number) {
@@ -184,6 +224,10 @@ export class Chart {
   update(d: Data | undefined, t: number, l: number) {
     this.layer = l;
     this.vectors.fill(0);
+    if (l === 7) {
+      this.queue();
+      return;
+    }
     const image = tc.createImageData(N, N),
       pixels = image.data;
     if (d) {
@@ -250,11 +294,16 @@ export class Chart {
       c.lineWidth = (k === "main" ? 1.8 : 0.8) / v.k;
       c.stroke(p[k]);
     }
-    c.fillStyle = "#275571";
+    c.fillStyle = "#284e68";
     c.fill(p.sea, "evenodd");
     c.save();
-    this.mask(c);
-    c.drawImage(texture, 0, 0, 32768, 32768);
+    if (this.layer === 7) {
+      c.clip(p.sea, "evenodd");
+      this.terrain.draw(c);
+    } else {
+      this.mask(c);
+      c.drawImage(texture, 0, 0, 32768, 32768);
+    }
     c.restore();
     c.lineWidth = 0.9 / v.k;
     c.strokeStyle = "#f6f1d5bf";
@@ -264,6 +313,101 @@ export class Chart {
     c.textBaseline = "middle";
     c.lineJoin = "round";
     const boxes: number[][] = [];
+    this.markers = [];
+    // Reserve space for the site labels and use the same hit boxes on touch.
+    const credit = document.querySelector(".credit")?.getBoundingClientRect();
+    if (credit && credit.width)
+      boxes.push([
+        credit.left + credit.width / 2,
+        credit.top + credit.height / 2,
+        credit.width / 2,
+      ]);
+    const sites = areas.map((a) => ({
+      pt: a.point,
+      pos: v.apply(project(a.point[1], a.point[2])),
+    }));
+    for (const {
+      pt,
+      pos: [x, y],
+    } of sites) {
+      if (x < 0 || y < 0 || x > w || y > h) continue;
+      boxes.push([x, y, 9]);
+    }
+    const busy = (x: number, y: number, z: number) =>
+      boxes.some(
+        ([a, b, d]) => Math.abs(a - x) < d + z && Math.abs(b - y) < 20,
+      );
+    const compact = w < 761 || h <= 560;
+    const offsets = [
+      [-1, 0],
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1],
+    ];
+    for (const {
+      pt,
+      pos: [x, y],
+    } of sites) {
+      if (x < 0 || y < 0 || x > w || y > h) continue;
+      const active = this.selected?.[1] === pt[1] && this.selected[2] === pt[2];
+      const label = pt[0];
+      const radius = active ? 7 : 5;
+      c.beginPath();
+      c.arc(x, y, radius + 1.5, 0, Math.PI * 2);
+      c.fillStyle = "#102e43";
+      c.fill();
+      c.strokeStyle = "#fffdf7";
+      c.lineWidth = 1.7;
+      c.stroke();
+      c.beginPath();
+      c.arc(x, y, radius - 1.5, 0, Math.PI * 2);
+      c.fillStyle = active ? "#ffffff" : "#ffbe60";
+      c.fill();
+      c.font = "bold " + (compact ? 11 : 12) + "px Arial";
+      const z = c.measureText(label).width / 2 + 3;
+      for (const [dx, dy] of x > w / 2
+        ? [offsets[2], offsets[1], offsets[0], offsets[3], ...offsets.slice(4)]
+        : offsets) {
+        const a = x + dx * (z + 8),
+          b = y + dy * 22;
+        if (
+          a < z + 2 ||
+          a > w - z - 2 ||
+          b < 16 ||
+          b > h - (w < 680 && h > 500 ? 188 : 115) ||
+          busy(a, b, z)
+        )
+          continue;
+        if (
+          (b < 90 && (a < z + 270 || a > w - 120 - z)) ||
+          (a > w - 75 - z && b < 280) ||
+          (a < z + (compact ? 270 : 170) && b < (compact ? 122 : 475)) ||
+          ((w < 681 && h > 500 ? a + z > w - 230 : a < z + 235) &&
+            b > h - (compact && h > 500 ? 266 : 220))
+        )
+          continue;
+        if (dx && dy) {
+          c.beginPath();
+          c.moveTo(x + dx * 5, y + dy * 4);
+          c.lineTo(a - dx * (z - 3), b - dy * 4);
+          c.lineWidth = 1.1;
+          c.strokeStyle = "#143745";
+          c.stroke();
+        }
+        boxes.push([a, b, z]);
+        this.markers.push([pt, a - z, b - 10, a + z, b + 10]);
+        c.strokeStyle = "#113246dd";
+        c.lineWidth = 3.4;
+        c.strokeText(label, a, b);
+        c.fillStyle = "white";
+        c.fillText(label, a, b);
+        break;
+      }
+    }
     for (const [name, lon, lat, size, min] of labels) {
       if (v.k < (min || 0)) continue;
       const [px, y] = v.apply(project(lon, lat)),
@@ -285,6 +429,12 @@ export class Chart {
         continue;
       const x = Math.min(w - width, Math.max(width, px));
       if (
+        (x + width > w - 67 && sy < 276) ||
+        (sy > h - (compact ? 266 : 220) &&
+          (w < 681 && h > 500 ? x + width > w - 230 : x - width < 265))
+      )
+        continue;
+      if (
         boxes.some(
           ([a, b, z]) => Math.abs(a - x) < width + z && Math.abs(b - sy) < 19,
         )
@@ -305,7 +455,7 @@ export class Chart {
       }
     }
     for (const place of [...this.saved, this.selected]) {
-      if (!place) continue;
+      if (!place || areaFor(place)) continue;
       const [x, y] = v.apply(project(place[1], place[2]));
       c.beginPath();
       c.arc(x, y, place === this.selected ? 8 : 5, 0, 7);
@@ -336,7 +486,7 @@ export class Chart {
     this.raf = requestAnimationFrame(this.animate);
   };
   trails(dt: number) {
-    if (!this.paths.sea || this.layer === 4) return;
+    if (!this.paths.sea || this.layer === 4 || this.layer === 7) return;
     const c = this.fc,
       { view: v, w, h, scale: r } = this;
     c.resetTransform();
@@ -346,7 +496,8 @@ export class Chart {
     const k = N / (32768 * v.k);
     c.lineCap = "round";
     c.lineWidth = 1.3;
-    for (let i = 0; i < 5; i++) {
+    const crests = isSwell(this.layer) || this.layer === 1 || this.layer === 8;
+    for (let i = 0; i < (crests ? 2 : 5); i++) {
       c.beginPath();
       for (const a of this.particles) {
         if (i === 0) {
@@ -366,10 +517,22 @@ export class Chart {
         }
         if (!a[3] && !a[4]) continue;
         const len = Math.min(1, a[2] * 2, (3 - a[2]) * 2) * 5;
+        if (crests) {
+          const x = a[0] - a[3] * i * 9,
+            y = a[1] - a[4] * i * 9;
+          const dx = a[4] * len * 2.5,
+            dy = -a[3] * len * 2.5;
+          c.moveTo(x - dx, y - dy);
+          c.quadraticCurveTo(x + a[3] * 2, y + a[4] * 2, x + dx, y + dy);
+          continue;
+        }
         c.moveTo(a[0] - a[3] * i * len, a[1] - a[4] * i * len);
         c.lineTo(a[0] - a[3] * (i + 1) * len, a[1] - a[4] * (i + 1) * len);
       }
-      c.strokeStyle = "rgba(236,255,255," + (0.74 - i * 0.14) + ")";
+      c.strokeStyle =
+        "rgba(236,255,255," +
+        (crests ? (i === 0 ? 0.5 : 0.2) : 0.74 - i * 0.14) +
+        ")";
       c.stroke();
     }
     c.restore();

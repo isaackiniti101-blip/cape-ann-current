@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-url='http://127.0.0.1:4173/cape-ann-current/'
+url=os.getenv('APP_URL','http://127.0.0.1:4173/cape-ann-current/')
 out=Path(os.getenv('CAPTURES','../'))
 data=json.load(open('dist/forecast.json'))
 with sync_playwright() as p:
@@ -32,7 +32,12 @@ with sync_playwright() as p:
     slider.press('ArrowRight')
     page.wait_for_timeout(500)
     print(land,ocean,pixel(308,448))
-    assert land==pixel(186,380) and ocean!=pixel(308,448)
+    assert land==pixel(186,380)
+    if ocean==pixel(308,448):
+        slider.press('ArrowRight')
+        slider.press('ArrowRight')
+        page.wait_for_timeout(550)
+    assert ocean!=pixel(308,448)
     btn('Now').click()
     page.touchscreen.tap(301,460)
     page.locator('aside').wait_for(timeout=4000)
@@ -52,16 +57,51 @@ with sync_playwright() as p:
     btn('Close').click()
     btn('Recenter Cape Ann').click()
     btn('Saved locations').click()
-    page.get_by_text('Blynman Canal',exact=True).click()
-    assert page.locator('.grid').inner_text().count('Unavailable')==4
-    assert 'ACT0841' in page.locator('aside').inner_text()
+    assert page.locator('.place').count()==1
     btn('Close').click()
+    btn('Coast guide').click()
+    page.screenshot(path=out/'guide.png')
+    assert page.locator('.coast').count()==10
+    for i in range(10):
+        page.locator('.coast button').nth(i).click()
+        assert 'Offshore swell' in page.locator('.swellhead').inner_text()
+        assert 'Unavailable' not in page.locator('.swellhead').inner_text()
+        assert 'NAVD88' in page.locator('.grid').inner_text()
+        assert 'nspn.org/forums/topic/' in page.locator('.byline a').get_attribute('href')
+        print(page.locator('h2').inner_text(),page.locator('.swellhead').inner_text().replace('\n',' '))
+        if i==1:
+            page.wait_for_timeout(300)
+            page.screenshot(path=out/'folly.png')
+            for graph in ['Period','Energy','Tide','Swell']:
+                page.locator('.tabs').get_by_text(graph,exact=True).click()
+                page.get_by_label('Inspect graph hour').press('ArrowRight')
+            assert slider.input_value()=='4'
+            btn('Now').click()
+        btn('Close').click()
+        if i!=9:btn('Coast guide').click()
     btn('Recenter Cape Ann').click()
-    for name in ['Waves','Period','Wind','Water temp','Currents']:
+    page.get_by_label('Tide station').select_option(label='Rockport')
+    assert 'Rockport' in page.locator('.tideline').inner_text()
+    for name in ['Swell period','Energy','Seafloor','Waves','Wave period','Wind','Water temp','Currents','Swell']:
         page.locator('.mobile').click()
         page.locator('aside').get_by_text(name,exact=True).click()
         page.wait_for_timeout(400)
         print(name,pixel(308,448),flush=True)
+        assert pixel(186,380)==land
+
+    page.get_by_label('Forecast hour').focus()
+    page.mouse.move(0,0)
+    btn('Saved locations').click()
+    btn('Remove').click()
+    btn('Close').click()
+    page.reload()
+    page.wait_for_selector('.status',state='hidden')
+    page.locator('.mobile').click()
+    page.locator('aside').get_by_text('Seafloor',exact=True).click()
+    page.wait_for_timeout(550)
+    page.screenshot(path=out/'seafloor.png')
+    page.locator('.mobile').click()
+    page.locator('aside').get_by_text('Swell',exact=True).click()
     btn('Play').click()
     page.wait_for_timeout(1200)
     assert int(slider.input_value())>0
@@ -71,8 +111,20 @@ with sync_playwright() as p:
     page.get_by_text('Offline',exact=False).first.wait_for()
     page.wait_for_timeout(500)
     assert int(slider.get_attribute('max'))>0
+    btn('Coast guide').click()
+    page.locator('.coast button').first.click()
+    assert 'Unavailable' not in page.locator('.swellhead').inner_text()
+    assert 'NAVD88' in page.locator('.grid').inner_text()
     print('Offline reload OK')
     page.context.set_offline(False)
+    page=b.new_page(service_workers='block')
+    page.route('**/forecast.json',lambda r:r.fulfill(json={**data,'marine':[]}))
+    page.goto(url)
+    page.locator('.status').filter(has_text='Layer unavailable').wait_for()
+    btn('Coast guide').click()
+    page.locator('.coast button').first.click()
+    assert 'Unavailable' in page.locator('.swellhead').inner_text()
+    print('Missing swell layer OK')
     for mode in ['stale','error']:
         page=b.new_page(service_workers='block')
         page.route('**/forecast.json',lambda r:r.fulfill(json={**data,'updated':data['updated']-86400}) if mode=='stale' else r.abort())

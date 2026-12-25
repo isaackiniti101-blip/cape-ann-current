@@ -24,11 +24,25 @@ import {
   Activity,
   Trash2,
   MapPin,
+  Mountain,
+  Zap,
+  WavesArrowUp,
+  ArrowDown,
 } from "lucide-react";
-import { Chart, Place, places } from "./chart";
+import { Chart, Place } from "./chart";
+import { areas, areaFor, reportURL } from "./coast";
+import { exposure, bedColors } from "./terrain";
 import {
   Data,
   field,
+  energy,
+  wavelength,
+  offshore,
+  fromAngle,
+  compass,
+  isSwell,
+  layerOrder,
+  rad,
   units,
   scales,
   layers,
@@ -42,7 +56,41 @@ import {
   project,
 } from "./field";
 import "./style.css";
-const icons = [ArrowRightLeft, Waves, Activity, Wind, Thermometer];
+const icons = [
+  ArrowRightLeft,
+  Waves,
+  Activity,
+  Wind,
+  Thermometer,
+  WavesArrowUp,
+  Zap,
+  Mountain,
+  Activity,
+];
+const tideNames = {
+  "8441841": "Gloucester",
+  "8441571": "Lobster Cove",
+  "8441551": "Rockport",
+};
+type TideStation = keyof typeof tideNames;
+function tideStation(point: Place): TideStation {
+  const area = areaFor(point);
+  if (area) return area.tide;
+  const [, x, y] = point;
+  const dist = ([, a, b]: Place) => ((a - x) * 0.736) ** 2 + (b - y) ** 2;
+  const locations: Place[] = [
+    ["8441841", -70.66, 42.61],
+    ["8441571", -70.6767, 42.655],
+    ["8441551", -70.615, 42.6583],
+  ];
+  return locations.sort((a, b) => dist(a) - dist(b))[0][0] as TideStation;
+}
+function tideTrend(events: import("./field").Event[], t: number) {
+  const at = events.find(([s]) => s === t);
+  if (at) return at[1] === "H" ? "High" : "Low";
+  const next = events.find(([s]) => s > t);
+  return next ? (next[1] === "H" ? "Rising" : "Falling") : "";
+}
 const warning = "https://marine.weather.gov/MapClick.php?zoneid=ANZ251";
 const now = () => Math.floor(Date.now() / 1000);
 const hour = (t: number) => Math.floor(t / 3600) * 3600;
@@ -77,7 +125,9 @@ function App() {
     [moving, motion] = useState(
       !matchMedia("(prefers-reduced-motion: reduce)").matches,
     );
-  const [layer, setLayer] = useState(0),
+  const [layer, setLayer] = useState(5),
+    [relief, terrainReady] = useState<boolean>(),
+    [gauge, gaugeChange] = useState<TideStation>("8441841"),
     [menu, open] = useState(""),
     [point, pick] = useState<Place>(),
     [saved, save] = useState(read),
@@ -101,6 +151,7 @@ function App() {
         open("");
       },
       () => ready(true),
+      terrainReady,
     ));
     const refresh = () => {
       network(navigator.onLine);
@@ -176,7 +227,46 @@ function App() {
       alert("Storage unavailable");
     }
   }
-  const unavailable = layer !== 0 && !(layer === 3 ? data?.wind : data?.marine);
+  const station = point ? tideStation(point) : gauge;
+  const curve = data?.[station] || [];
+  const tideNow = tide(curve, t);
+  const hourly = Array.from({ length: count + 1 }, (_, i) =>
+    tide(curve, start + i * 3600),
+  );
+  const min = Math.min(...hourly.map((a) => a ?? 0)),
+    max = Math.max(...hourly.map((a) => a ?? 0));
+  const tidePath = hourly
+    .map((a, i) =>
+      a == null
+        ? ""
+        : (i && hourly[i - 1] != null ? "L" : "M") +
+          (i * 600) / (count || 1) +
+          "," +
+          (26 - ((a - min) / (max - min || 1)) * 22),
+    )
+    .join("");
+  const available =
+    layer === 7
+      ? relief !== false
+      : layer === 0
+        ? !!data
+        : (layer === 3 ? data?.wind : data?.marine)?.some((r) => {
+            const index = (t - r[2]) / 3600;
+            return (
+              r[
+                layer === 4
+                  ? 6
+                  : layer === 8
+                    ? 5
+                    : layer === 2
+                      ? 9
+                      : isSwell(layer)
+                        ? 7
+                        : 3
+              ]?.[index] != null
+            );
+          });
+  const unavailable = (!!data || layer === 7) && !available;
   const status = [
     !online && "Offline",
     !data
@@ -185,7 +275,7 @@ function App() {
         : "Fetching forecasts…"
       : stale
         ? "Stale forecast"
-        : error
+        : error && online
           ? "Refresh failed"
           : null,
     unavailable && "Layer unavailable",
@@ -193,7 +283,8 @@ function App() {
   ]
     .filter(Boolean)
     .join(" · ");
-  const choices = layers.map((name, i) => {
+  const choices = layerOrder.map((i) => {
+    const name = layers[i];
     const Icon = icons[i];
     return (
       <button
@@ -238,12 +329,20 @@ function App() {
         </div>
       </header>
       <div className="rail">{choices}</div>
+      <button
+        className="guide"
+        aria-pressed={menu === "guide"}
+        onClick={() => panel("guide")}
+      >
+        <MapPin />
+        Coast guide
+      </button>
       <button className="mobile" onClick={() => panel("layers")}>
         <Layers />
         {layers[layer]}
         <ChevronDown />
       </button>
-      <div className="tools">
+      <div className={"tools" + (point ? " inspecting" : "")}>
         <button
           className="north"
           aria-label="Reset north-up view"
@@ -276,17 +375,24 @@ function App() {
               [
                 "Surface current",
                 "Significant waves",
-                "Wave period",
+                "Swell period",
                 "Wind · 10 m",
                 "Sea temperature",
+                "Swell height",
+                "Swell energy",
+                "Bed · NAVD88",
+                "Wave period",
               ][layer]
             }
           </strong>{" "}
           {units[layer]}
+          {layer === 7 && relief == null && (
+            <small className="interp"> Loading…</small>
+          )}
           {layer === 0 && data && !native && (
             <small className="interp"> · Interpolated</small>
           )}
-          {layer !== 4 && (
+          {layer !== 4 && layer !== 7 && (
             <button
               aria-label="Toggle particle motion"
               aria-pressed={moving}
@@ -299,7 +405,10 @@ function App() {
         <div
           className="bar"
           style={{
-            background: "linear-gradient(90deg," + palette.join(",") + ")",
+            background:
+              "linear-gradient(90deg," +
+              (layer === 7 ? bedColors : palette).join(",") +
+              ")",
           }}
         />
         <div className="numbers">
@@ -325,7 +434,30 @@ function App() {
             " · Updated " + day(data.updated) + " " + clock(data.updated)}
         </button>
       )}
-      <footer>
+      <footer className={tidePath && count ? "tidal" : ""}>
+        {tidePath && count > 0 && (
+          <div className="tideline">
+            <label>
+              {tideNames[station]} tide {point ? "" : "⌄"}
+              {!point && (
+                <select
+                  aria-label="Tide station"
+                  value={gauge}
+                  onChange={(e) => gaugeChange(e.target.value as TideStation)}
+                >
+                  {Object.entries(tideNames).map(([id, name]) => (
+                    <option value={id} key={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </label>
+            <span>
+              {num(tideNow)} ft MLLW · {tideTrend(curve, t)}
+            </span>
+          </div>
+        )}
         <div className="date">
           <button
             className="play"
@@ -353,6 +485,27 @@ function App() {
           </button>
         </div>
         <div className="track">
+          {tidePath && count > 0 && (
+            <svg
+              className="tidalplot"
+              viewBox="0 0 600 30"
+              preserveAspectRatio="none"
+              aria-label="Predicted tide curve"
+            >
+              <path
+                d={tidePath}
+                fill="none"
+                stroke="#64dec9"
+                strokeWidth="1.6"
+                vectorEffect="non-scaling-stroke"
+              />
+              <path
+                d={"M" + (600 * idx) / count + " 0v30"}
+                stroke="#ffffff"
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          )}
           <div className="ticks">
             {Array.from({ length: count + 1 }, (_, i) => {
               const stamp = start + i * 3600;
@@ -386,8 +539,19 @@ function App() {
         </div>
         <button className="source" onClick={() => panel("info")}>
           <span>
-            {layer === 0 ? "NOAA GoMOFS" : "Open-Meteo"} ·{" "}
-            {layer === 0 ? (native ? "3h model" : "Interpolated") : "Regional"}
+            {layer === 7
+              ? "NOAA CUDEM"
+              : layer === 0
+                ? "NOAA GoMOFS"
+                : "Open-Meteo"}{" "}
+            ·{" "}
+            {layer === 0
+              ? native
+                ? "3h model"
+                : "Interpolated"
+              : layer === 7
+                ? "2021"
+                : "Regional"}
           </span>
           <span>
             {data ? "Updated " + clock(data.updated) + " ET" : "No update"}
@@ -396,7 +560,8 @@ function App() {
       </footer>
       {(menu || point) && (
         <aside
-          className={point ? "detail" : menu}
+          key={menu || point?.slice(1).join(",")}
+          className={point ? "detail" : menu === "guide" ? "guidePanel" : menu}
           role="dialog"
           aria-label={point?.[0] || menu}
         >
@@ -406,7 +571,8 @@ function App() {
                 (
                   {
                     info: "Forecast details",
-                    saved: "Locations",
+                    saved: "My places",
+                    guide: "Coast guide",
                     layers: "Forecast layers",
                   } as Record<string, string>
                 )[menu]}
@@ -425,9 +591,34 @@ function App() {
             </button>
           </div>
           {menu === "layers" && choices}
+          {menu === "guide" && (
+            <>
+              <p className="intro">
+                Rock gardens and surf from local trip reports. Pins mark areas,
+                not launch points or routes.
+              </p>
+              {areas.map(({ point: p, kind }) => (
+                <div key={p[0]} className="place coast">
+                  <button
+                    onClick={() => {
+                      map.current!.focus(p);
+                      pick(p);
+                      open("");
+                    }}
+                  >
+                    <i />
+                    {p[0]}
+                    <small>{kind}</small>
+                    <ChevronRight />
+                  </button>
+                </div>
+              ))}
+              <p>Each entry links to the North Shore Paddlers Network.</p>
+            </>
+          )}
           {menu === "saved" && (
             <>
-              {[...saved, ...places].map((p, i) => (
+              {saved.map((p, i) => (
                 <div className="place" key={i}>
                   <button
                     onClick={() => {
@@ -447,7 +638,14 @@ function App() {
                   )}
                 </div>
               ))}
-              <p>Tap water and bookmark to save a location on this device.</p>
+              <p>
+                Tap water or a guide pin and bookmark it to save a location on
+                this device.
+              </p>
+              <button className="browse" onClick={() => panel("guide")}>
+                <MapPin />
+                Browse the coast guide
+              </button>
             </>
           )}
           {menu === "info" && (
@@ -476,6 +674,32 @@ function App() {
                   Last frame · {day(last)}, {clock(last)} ET
                 </p>
               )}
+              <h3>Swell & exposure</h3>
+              <p>
+                Paired crests move in the travel direction. Their animation
+                speed and spacing are illustrative. Swell excludes local wind
+                waves. The Waves layer shows combined significant height.
+              </p>
+              <p>
+                Guide pins use a separate open-water reference. The compass
+                shows straight clear-water bearings over 5 km from the marker.
+                It omits refraction, diffraction, reflection and submerged
+                hazards. Swell may reach a site from other directions.
+              </p>
+              <p>
+                Mean swell energy per sea area is ρgHₛ²/16 in J/m², with
+                seawater density 1025 kg/m³ and height in metres. This is
+                offshore energy density, not breaking-wave power.
+              </p>
+              <h3>Seafloor</h3>
+              <p>
+                <a href="https://coast.noaa.gov/htdata/raster2/elevation/NCEI_ninth_Topobathy_2014_8483/">
+                  NOAA NCEI CUDEM
+                </a>{" "}
+                · 2021 · shaded elevations averaged over ~20 m. Zero is NAVD88.
+                Do not subtract MLLW tide heights to calculate water depth.
+                Small rocks may be missing.
+              </p>
               <h3>Surface currents</h3>
               <p>
                 <a href="https://tidesandcurrents.noaa.gov/ofs/gomofs/gomofs_info.html">
@@ -488,7 +712,7 @@ function App() {
               <h3>Wind, waves & temperature</h3>
               <p>
                 <a href="https://open-meteo.com/">Open-Meteo</a> regional hourly
-                models sampled about 8–11 km apart. Native grids vary and may be
+                models sampled about 7–11 km apart. Native grids vary and may be
                 coarser. Wind and waves are reported FROM true bearings. Trails
                 show travel direction. Color smoothing adds no resolution. Dark
                 unshaded water has no estimate.
@@ -507,6 +731,11 @@ function App() {
                 </a>
                 . Weather © Open-Meteo CC BY 4.0.
               </p>
+              <p>
+                Coast guide locations are approximate. Names checked against
+                USGS geographic names. See each historical trip report for
+                individual paddlers’ experiences.
+              </p>
               <p>For Frederick Goodman · Christmas 2026</p>
             </>
           )}
@@ -515,6 +744,8 @@ function App() {
               <Details
                 {...{
                   data,
+                  relief,
+                  layer,
                   point,
                   t,
                   start,
@@ -533,6 +764,8 @@ function App() {
 }
 function Details({
   data: d,
+  relief,
+  layer,
   point,
   t,
   start,
@@ -541,6 +774,8 @@ function Details({
   chart,
 }: {
   data: Data;
+  relief?: boolean;
+  layer: number;
   point: Place;
   t: number;
   start: number;
@@ -548,7 +783,7 @@ function Details({
   change: (i: number) => void;
   chart: Chart;
 }) {
-  const [graph, show] = useState(0);
+  const area = areaFor(point);
   type Entry = {
     time: number;
     cycle: number;
@@ -576,41 +811,63 @@ function Details({
     sea = chart.contains("sea", p),
     local = sea && chart.contains("regional", p),
     wide = sea && chart.contains("offshore", p);
-  const sample = (l: number, s = t) =>
-    (l === 0 ? local : wide) ? field(d, s, l)(x, y) : undefined;
+  const [graph, show] = useState(
+    !area && !wide ? 1 : [0, 2, 3, 6].includes(layer) ? layer : 5,
+  );
+  const sample = (l: number, s = t) => {
+    if (area) {
+      if (l === 5 || l === 1) return offshore(d, s, area.reference, l === 5);
+      if (l === 3) return field(d, s, 3)(x, y);
+      if (l === 4) return field(d, s, 4)(...area.reference);
+    }
+    return (l === 0 ? local : wide) ? field(d, s, l)(x, y) : undefined;
+  };
   const c = sample(0),
     a = sample(1),
     w = sample(3),
-    temp = sample(4);
+    temp = sample(4),
+    swell = sample(5);
+  const z = sea && relief ? chart.terrain.elevation(p) : undefined;
+  const [dx, dy] = area
+    ? [(area.reference[0] - x) * Math.cos(y * rad), area.reference[1] - y]
+    : [0, 0];
+  const ref = area
+    ? num(Math.hypot(dx, dy) * 60) + " nm " + compass(bearing(dx, dy))
+    : "regional grid";
+  const station = tideStation(point);
   const near = (ids: string[], positions: number[][]) =>
     ids[
       positions
         .map(([i, j]) => ((x - i) * 0.736) ** 2 + (y - j) ** 2)
         .reduce((best, v, i, arr) => (v < arr[best] ? i : best), 0)
     ];
-  const station = near(
-    ["8441841", "8441571", "8441551"],
-    [
-      [-70.66, 42.61],
-      [-70.6767, 42.655],
-      [-70.615, 42.6583],
-    ],
-  ) as `${number}`;
-  const event = near(
-    ["ACT0831", "ACT0836", "ACT0841"],
-    [
-      [-70.685, 42.66833],
-      [-70.675, 42.58167],
-      [-70.67333, 42.61],
-    ],
-  ) as `ACT${number}`;
+  const event = area
+    ? area.reference[1] === 42.70833
+      ? "ACT0831"
+      : "ACT0836"
+    : (near(
+        ["ACT0831", "ACT0836", "ACT0841"],
+        [
+          [-70.685, 42.66833],
+          [-70.675, 42.58167],
+          [-70.67333, 42.61],
+        ],
+      ) as `ACT${number}`);
   const events = d[station] || [],
     sun = d.sun.find(([s]) => day(s) === day(t));
-  const series = Array.from({ length: count + 1 }, (_, i) =>
-    graph === 1
-      ? tide(events, start + i * 3600)
-      : sample(graph === 2 ? 3 : 0, start + i * 3600)?.value,
-  );
+  const series = Array.from({ length: count + 1 }, (_, i) => {
+    const stamp = start + i * 3600;
+    if (graph === 1) return tide(events, stamp);
+    if (graph === 3 || graph === 0) return sample(graph, stamp)?.value;
+    const s = sample(5, stamp);
+    return graph === 2
+      ? s?.extra
+      : graph === 6
+        ? s
+          ? energy(s.value)
+          : undefined
+        : s?.value;
+  });
   const vals = series.filter((v) => v != null) as number[],
     lo = Math.min(0, ...vals),
     hi = Math.max(0.01, ...vals);
@@ -629,6 +886,16 @@ function Details({
       ? (c.u * w.u + c.n * w.n) / c.value / Math.hypot(w.u, w.n)
       : undefined;
   const summary = [
+    swell &&
+      "Offshore swell " +
+        num(swell.value) +
+        " ft · " +
+        num(swell.extra) +
+        " s from " +
+        direction(swell, true) +
+        " (" +
+        ref +
+        ")",
     c && num(c.value, 2) + " kt to " + direction(c),
     w && "Wind " + num(w.value) + " kt from " + direction(w, true),
     a && "Waves " + num(a.value) + " ft",
@@ -643,43 +910,70 @@ function Details({
   }
   return (
     <>
-      <small>
-        {y.toFixed(4)}° N · {(-x).toFixed(4)}° W · {clock(t)} ET
-      </small>
-      <div className="grid">
-        {[
-          ["Current", num(c?.value, 2) + " kt", "To " + direction(c)],
-          [
-            "Waves",
-            num(a?.value) + " ft",
-            "From " + direction(a, true) + " · " + num(a?.extra) + " s",
-          ],
-          [
-            "Wind",
-            num(w?.value) + " kt",
-            "From " + direction(w, true) + " · Gust " + num(w?.extra) + " kt",
-          ],
-          ["Water", num(temp?.value) + " °F", "Sea surface"],
-        ].map(([name, val, sub]) => (
-          <div key={name}>
-            {name}
-            <b>{val.startsWith("—") ? "Unavailable" : val}</b>
-            {val.startsWith("—") ? "Outside coverage" : sub}
-          </div>
-        ))}
-      </div>
-      {alignment !== undefined && (
+      {area && (
+        <div className="byline">
+          <span>{area.kind}</span>
+          <a href={reportURL(area)} target="_blank" rel="noreferrer">
+            Trip report <ExternalLink />
+          </a>
+        </div>
+      )}
+      {layer === 7 && <Bed z={z} />}
+      {!area && !wide && (
         <p>
-          Wind {alignment < 0 ? "opposes" : "follows"} current ·{" "}
-          {num(
-            (Math.acos(Math.min(1, Math.max(-1, alignment))) * 180) / Math.PI,
-            0,
-          )}
-          ° apart
+          Outside regional wave coverage. See the station tide below or use the
+          Coast guide for an offshore reference.
         </p>
       )}
+      {(area || wide) && (
+        <>
+          <div className="swellhead">
+            <div>
+              <small>Offshore swell · {ref}</small>
+              <div className="height">
+                {swell ? (
+                  <>
+                    {num(swell.value)} <em>ft</em> <span>at</span>{" "}
+                    {num(swell.extra)} <em>s</em>
+                  </>
+                ) : (
+                  "Unavailable"
+                )}
+              </div>
+              <p>
+                From {direction(swell, true)} ·{" "}
+                {swell ? num(energy(swell.value), 2) : "—"} kJ/m²
+              </p>
+            </div>
+            {area && <Rose point={point} chart={chart} swell={swell} />}
+          </div>
+        </>
+      )}
+      <div className="tidesummary">
+        <div>
+          {tideNames[station]} tide<b>{num(tide(events, t))} ft</b>
+          <small>{tideTrend(events, t)} · MLLW</small>
+        </div>
+        <div>
+          Regional wind<b>{w ? num(w.value) + " kt" : "—"}</b>
+          <small>From {direction(w, true)}</small>
+        </div>
+        <div>
+          Gusts<b>{w?.extra != null ? num(w.extra) + " kt" : "—"}</b>
+          <small>10 m wind</small>
+        </div>
+      </div>
       <div className="tabs">
-        {["Speed", "Tide", "Wind"].map((s, i) => (
+        {(
+          [
+            [5, "Swell"],
+            [2, "Period"],
+            [6, "Energy"],
+            [1, "Tide"],
+            [3, "Wind"],
+            [0, "Flow"],
+          ] as const
+        ).map(([i, s]) => (
           <button key={i} aria-pressed={graph === i} onClick={() => show(i)}>
             {s}
           </button>
@@ -705,26 +999,56 @@ function Details({
             />
           </div>
           <small>
-            {clock(start)} · {num(series[(t - start) / 3600], 2)}{" "}
-            {graph === 1 ? "ft MLLW" : "kt"} selected · +{count} h · peak{" "}
-            {num(hi, 2)}
+            {clock(t)} · {num(series[(t - start) / 3600], 2)}{" "}
+            {graph === 1 ? "ft MLLW" : units[graph]} · peak{" "}
+            {num(Math.max(...vals), 2)} over {count} h
           </small>
         </>
       ) : (
         <p>Series unavailable here</p>
       )}
-      <h3>
-        {
-          (
-            {
-              "8441841": "Gloucester",
-              "8441571": "Lobster Cove",
-              "8441551": "Rockport",
-            } as Record<string, string>
-          )[station]
-        }{" "}
-        · Tide estimate {num(tide(events, t))} ft MLLW
-      </h3>
+      {area && <p className="fieldnote">{area.note}</p>}
+      {area && (
+        <small>
+          Historical report only. Offshore values cannot predict breaking waves
+          or flow through rocks.
+        </small>
+      )}
+      {swell && (
+        <p>
+          Deep-water wavelength at this period ·{" "}
+          {swell.extra ? num(wavelength(swell.extra), 0) + " m" : "—"}
+        </p>
+      )}
+      <div className="grid">
+        {[
+          ["Current", num(c?.value, 2) + " kt", "To " + direction(c)],
+          [
+            "Total waves",
+            num(a?.value) + " ft",
+            "From " + direction(a, true) + " · " + num(a?.extra) + " s",
+          ],
+          [
+            "Sea surface",
+            num(temp?.value) + " °F",
+            area ? "Offshore" : "Regional",
+          ],
+          ["Seafloor", num(z) + " m", "NAVD88 · static"],
+        ].map(([name, val, sub]) => (
+          <div key={name}>
+            {name}
+            <b>{val.startsWith("—") ? "Unavailable" : val}</b>
+            {val.startsWith("—") ? "No estimate" : sub}
+          </div>
+        ))}
+      </div>
+      {alignment !== undefined && (
+        <p>
+          Wind {alignment < 0 ? "opposes" : "follows"} current ·{" "}
+          {num(Math.acos(Math.max(-1, Math.min(1, alignment))) / rad, 0)}° apart
+        </p>
+      )}
+      <h3>{tideNames[station]} · Tide predictions</h3>
       {["H", "L"].map((k) => {
         const e = events.find((r) => r[0] > t && r[1] === k);
         return (
@@ -736,7 +1060,7 @@ function Details({
           </p>
         );
       })}
-      <h3>Current predictions · {event}</h3>
+      <h3>Reference current station · {event}</h3>
       <small>
         {event === "ACT0831"
           ? "Annisquam Harbor Light"
@@ -793,10 +1117,105 @@ function Details({
         </small>
       </details>
       <small>
+        {y.toFixed(4)}° N · {(-x).toFixed(4)}° W · {clock(t)} ET
+        <br />
+        {area && (
+          <>
+            Marine reference · {area.reference[1].toFixed(3)}° N ·{" "}
+            {(-area.reference[0]).toFixed(3)}° W<br />
+          </>
+        )}
         CO-OPS {station} · Tide curve interpolated between extremes. GoMOFS{" "}
         {d.depth} m · ~0.7 × 0.94 km · 3 h vectors. Open-Meteo regional grid
-        sampled at ~8–11 km. No channel estimates.
+        sampled at ~7–11 km. No channel estimates.
       </small>
+    </>
+  );
+}
+function Bed({ z }: { z?: number }) {
+  return (
+    <p className="bed">
+      {z == null
+        ? "Seafloor unavailable"
+        : num(z) + " m NAVD88 · seabed elevation"}
+      <br />
+      Static terrain. Do not use for water depth.
+    </p>
+  );
+}
+function Rose({
+  point,
+  chart,
+  swell,
+}: {
+  point: Place;
+  chart: Chart;
+  swell?: Sample;
+}) {
+  const [, x, y] = point;
+  const rays = React.useMemo(
+    () => exposure(chart.paths.sea, x, y),
+    [chart, x, y],
+  );
+  const angle = fromAngle(swell);
+  const arcs = rays
+    .map((length, i) =>
+      length === 5000
+        ? "M" +
+          (46 + 28 * Math.sin(i * rad)) +
+          "," +
+          (46 - 28 * Math.cos(i * rad)) +
+          "L" +
+          (46 + 37 * Math.sin(i * rad)) +
+          "," +
+          (46 - 37 * Math.cos(i * rad))
+        : "",
+    )
+    .join("");
+  const blocked = angle != null && rays[Math.round(angle) % 360] < 5000;
+  return (
+    <>
+      <svg
+        className="rose"
+        viewBox="0 0 92 92"
+        role="img"
+        aria-label="Mapped coastal exposure and swell travel"
+      >
+        <circle
+          cx="46"
+          cy="46"
+          r="32.5"
+          stroke="#dce2df"
+          fill="none"
+          strokeWidth="9"
+        />
+        <path stroke="#159891" strokeWidth="1.4" d={arcs} />
+        <text x="46" y="8" textAnchor="middle">
+          N
+        </text>
+        {angle != null && (
+          <g
+            transform={"rotate(" + angle + " 46 46)"}
+            stroke="#be552c"
+            strokeWidth="3.5"
+            fill="none"
+            strokeLinecap="round"
+          >
+            <path d="M46 25V65 M38 56L46 65L54 56" />
+          </g>
+        )}
+      </svg>
+      <div className="key">
+        <i />
+        Open to 5 km{" "}
+        {angle != null && (
+          <>
+            <ArrowDown />
+            Swell travel
+          </>
+        )}
+        {blocked && <strong>Land in path</strong>}
+      </div>
     </>
   );
 }

@@ -4,3 +4,4 @@ public/forecast.json
 __pycache__/
 *.h5
 .venv/
+*.png.aux.xml

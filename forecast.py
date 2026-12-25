@@ -113,23 +113,40 @@ def station(s):
 
 def weather(marine):
     pts = [(round(42.45+i*.1,2),round(-70.95+j*.1,2)) for i in range(5) for j in range(7)]
-    fields = ('wave_height,wave_direction,wave_period,sea_surface_temperature' if marine
+    if marine:
+        # Open water nodes on the 1/12 degree grid. Avoid the cells returned
+        # over dry land by automatic sea-cell selection near Gloucester.
+        pts = [(round(42+(i+.5)/12,6),round(-71+(j+.5)/12,6))
+               for i,first in enumerate([1,3,5,3,2,2],start=5) for j in range(first,8)]
+    fields = ('wave_height,wave_direction,wave_period,sea_surface_temperature,'
+              'swell_wave_height,swell_wave_direction,swell_wave_period' if marine
               else 'wind_speed_10m,wind_direction_10m,wind_gusts_10m')
     args = dict(latitude=','.join(str(a) for a,b in pts),longitude=','.join(str(b) for a,b in pts),
                 hourly=fields,forecast_days=5,timeformat='unixtime',temperature_unit='fahrenheit')
     if marine:
-        args['length_unit']='imperial'
+        args.update(length_unit='imperial',cell_selection='nearest')
     else:
         args['wind_speed_unit']='kn'
     host = 'marine-api' if marine else 'api'
     rows = get(f'https://{host}.open-meteo.com/v1/'+('marine' if marine else 'forecast'),params=args).json()
     out = []
-    for row in rows:
+    assert len(rows) == len(pts)
+    for row,(lat,lon) in zip(rows,pts):
         hourly = row['hourly']
         units = [row['hourly_units'][k] for k in fields.split(',')]
-        assert units in [['ft','°','s','°F'],['kn','°','kn']],units
+        assert units == (['ft','°','s','°F','ft','°','s'] if marine else ['kn','°','kn']),units
+        if marine and (abs(row['latitude']-lat)>.001 or abs(row['longitude']-lon)>.001):
+            continue
+        times = hourly['time']
+        assert len(times)>=96 and all(b-a==3600 for a,b in zip(times,times[1:]))
+        assert all(len(hourly[k])==len(times) for k in fields.split(','))
+        if marine:
+            for key,limit in [('swell_wave_height',150),('swell_wave_direction',360),('swell_wave_period',60)]:
+                assert all(v is None or 0<=v<=limit for v in hourly[key]), key
         out.append([row['longitude'],row['latitude'],hourly['time'][0],
                     *[hourly[k] for k in fields.split(',')]])
+    if not out:
+        raise ValueError('No matching forecast cells')
     return out
 
 
