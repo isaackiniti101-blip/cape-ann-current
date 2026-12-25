@@ -39,7 +39,7 @@ const labels: [string, number, number, number, number?][] = [
 ];
 const texture = document.createElement("canvas"),
   tc = texture.getContext("2d")!;
-const N = 640;
+const N = 384;
 texture.width = texture.height = N;
 const colors = palette.map((c) =>
   [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)),
@@ -315,8 +315,12 @@ export class Chart {
       c.lineWidth = 2.5;
       c.stroke();
     }
+    this.fc.restore();
     this.fc.resetTransform();
     this.fc.clearRect(0, 0, this.flow.width, this.flow.height);
+    this.fc.save();
+    this.transform(this.fc);
+    this.mask(this.fc);
     this.particles = Array.from({ length: Math.round((w * h) / 355) }, () => [
       Math.random() * w,
       Math.random() * h,
@@ -338,8 +342,6 @@ export class Chart {
     c.resetTransform();
     c.clearRect(0, 0, w * r, h * r);
     c.save();
-    this.transform(c);
-    this.mask(c);
     c.setTransform(r, 0, 0, r, 0, 0);
     const k = N / (32768 * v.k);
     c.lineCap = "round";

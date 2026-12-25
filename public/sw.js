@@ -63,7 +63,9 @@ self.addEventListener("fetch", (e) => {
         } catch {}
         return (await cache.match(home)) || Response.error();
       }
-      return (await cache.match(e.request)) || fetch(e.request);
+      return (
+        (await cache.match(e.request, { ignoreVary: true })) || fetch(e.request)
+      );
     })(),
   );
 });

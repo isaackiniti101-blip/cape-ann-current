@@ -623,3 +623,35 @@ aside p svg {
     top: calc(var(--top) + 60px);
   }
 }
+.interp {
+  color: #bed2df;
+  font-size: 10px;
+}
+details {
+  margin: 15px 0;
+  border-block: 1px solid #dfe5e4;
+  padding: 12px 0;
+}
+summary {
+  font-weight: bold;
+  cursor: pointer;
+}
+.log {
+  background: var(--navy);
+  color: white;
+  width: 100%;
+  margin: 10px 0;
+}
+.entry {
+  border-top: 1px solid #dfe5e4;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.entry button {
+  float: right;
+}
+@media (max-width: 680px) {
+  .legend:has(.interp) {
+    width: 236px;
+  }
+}

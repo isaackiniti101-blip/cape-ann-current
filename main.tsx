@@ -14,7 +14,6 @@ import {
   Pause,
   X,
   Clock3,
-  ChartSpline,
   Navigation,
   Sunrise,
   Sunset,
@@ -25,7 +24,6 @@ import {
   Activity,
   Trash2,
   MapPin,
-  MoveRight,
 } from "lucide-react";
 import { Chart, Place, places } from "./chart";
 import {
@@ -42,11 +40,10 @@ import {
   bearing,
   tide,
   project,
-  Event,
 } from "./field";
 import "./style.css";
 const icons = [ArrowRightLeft, Waves, Activity, Wind, Thermometer];
-const warning = "https://www.weather.gov/box/";
+const warning = "https://marine.weather.gov/MapClick.php?zoneid=ANZ251";
 const now = () => Math.floor(Date.now() / 1000);
 const hour = (t: number) => Math.floor(t / 3600) * 3600;
 const read = (): Place[] => {
@@ -286,6 +283,9 @@ function App() {
             }
           </strong>{" "}
           {units[layer]}
+          {layer === 0 && data && !native && (
+            <small className="interp"> · Interpolated</small>
+          )}
           {layer !== 4 && (
             <button
               aria-label="Toggle particle motion"
@@ -453,7 +453,14 @@ function App() {
           {menu === "info" && (
             <>
               <a className="link" target="_blank" href={warning}>
-                NWS Boston marine warnings <ExternalLink />
+                NWS warnings · Massachusetts Bay <ExternalLink />
+              </a>
+              <a
+                className="link"
+                target="_blank"
+                href="https://marine.weather.gov/MapClick.php?zoneid=ANZ250"
+              >
+                NWS warnings · East of Cape Ann <ExternalLink />
               </a>
               <p>
                 Regional planning only. Use official charts, local observations
@@ -542,6 +549,28 @@ function Details({
   chart: Chart;
 }) {
   const [graph, show] = useState(0);
+  type Entry = {
+    time: number;
+    cycle: number;
+    point: Place;
+    summary: string;
+    note: string;
+  };
+  const [log, setLog] = useState<Entry[]>(() => {
+    try {
+      return JSON.parse(localStorage.capeAnnLog || "[]");
+    } catch {
+      return [];
+    }
+  });
+  function persist(entries: Entry[]) {
+    try {
+      localStorage.capeAnnLog = JSON.stringify(entries);
+      setLog(entries);
+    } catch {
+      alert("Device storage unavailable");
+    }
+  }
   const [, x, y] = point,
     p = project(x, y),
     sea = chart.contains("sea", p),
@@ -595,7 +624,23 @@ function Details({
           (58 - (54 * (v - lo)) / (hi - lo)),
     )
     .join("");
-  const against = c && w && c.value > 0 ? c.u * w.u + c.n * w.n < 0 : false;
+  const alignment =
+    c && w && c.value > 0 && w.value > 0 && Math.hypot(w.u, w.n) > 0.01
+      ? (c.u * w.u + c.n * w.n) / c.value / Math.hypot(w.u, w.n)
+      : undefined;
+  const summary = [
+    c && num(c.value, 2) + " kt to " + direction(c),
+    w && "Wind " + num(w.value) + " kt from " + direction(w, true),
+    a && "Waves " + num(a.value) + " ft",
+    "Tide " + num(tide(events, t)) + " ft",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  function record() {
+    const note = prompt("Session note (optional)");
+    if (note != null)
+      persist([{ time: t, cycle: d.cycle, point, summary, note }, ...log]);
+  }
   return (
     <>
       <small>
@@ -623,9 +668,18 @@ function Details({
           </div>
         ))}
       </div>
-      {against && <p>Wind has a component opposing the current.</p>}
+      {alignment !== undefined && (
+        <p>
+          Wind {alignment < 0 ? "opposes" : "follows"} current ·{" "}
+          {num(
+            (Math.acos(Math.min(1, Math.max(-1, alignment))) * 180) / Math.PI,
+            0,
+          )}
+          ° apart
+        </p>
+      )}
       <div className="tabs">
-        {["Velocity", "Tide", "Wind"].map((s, i) => (
+        {["Speed", "Tide", "Wind"].map((s, i) => (
           <button key={i} aria-pressed={graph === i} onClick={() => show(i)}>
             {s}
           </button>
@@ -706,6 +760,38 @@ function Details({
           <Sunrise /> {clock(sun[0])}　 <Sunset /> {clock(sun[1])}
         </p>
       )}
+      <details>
+        <summary>Session log & comparison</summary>
+        <p>
+          Selected forecast · {day(t)} {clock(t)}
+        </p>
+        <p>{summary}</p>
+        <button className="log" onClick={record}>
+          Save forecast & note
+        </button>
+        {log.map((entry, i) => (
+          <div className="entry" key={i}>
+            <button
+              aria-label="Delete entry"
+              onClick={() => persist(log.filter((_, j) => i !== j))}
+            >
+              <Trash2 />
+            </button>
+            <b>
+              {entry.point[0]} · {day(entry.time)} {clock(entry.time)}
+            </b>
+            <p>
+              {entry.point[2].toFixed(3)} N · {(-entry.point[1]).toFixed(3)} W ·
+              Run {day(entry.cycle)} {clock(entry.cycle)}
+            </p>
+            <p>{entry.summary}</p>
+            {entry.note}
+          </div>
+        ))}
+        <small>
+          Forecast snapshots and personal notes on this device only.
+        </small>
+      </details>
       <small>
         CO-OPS {station} · Tide curve interpolated between extremes. GoMOFS{" "}
         {d.depth} m · ~0.7 × 0.94 km · 3 h vectors. Open-Meteo regional grid
