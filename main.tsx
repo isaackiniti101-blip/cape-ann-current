@@ -736,7 +736,6 @@ function App() {
                 USGS geographic names. See each historical trip report for
                 individual paddlers’ experiences.
               </p>
-              <p>For Frederick Goodman · Christmas 2026</p>
             </>
           )}
           {point &&

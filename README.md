@@ -1,6 +1,6 @@
 # Cape Ann Current
 
-A regional planning map for Frederick Goodman. [GitHub Pages](https://isaackiniti101-blip.github.io/cape-ann-current/) · [Actions](https://github.com/isaackiniti101-blip/cape-ann-current/actions)
+A regional planning map for Cape Ann, Massachusetts. [GitHub Pages](https://isaackiniti101-blip.github.io/cape-ann-current/) · [Actions](https://github.com/isaackiniti101-blip/cape-ann-current/actions)
 
 Tap an amber pin or open **Coast guide** for a documented rock-gardening or surf area. These ten locations are geographic references, not launch advice, routes or personal favorites. Only places you save appear in My places. Each area links to a North Shore Paddlers Network trip report. Examples include [Folly Cove](https://www.nspn.org/forums/topic/13954-wed-lunch-paddle-982021-lanes-cove-andrews-point-hurricane-larry/), [Good Harbor Beach](https://www.nspn.org/forums/topic/13340-wed-lunch-paddle-15-992020-cape-ann/) and [Magnolia Point](https://www.nspn.org/forums/topic/13902-wed-lunch-paddle-81121-pavilion-beach-gloucester/). The marker coordinates are approximate water locations near USGS named features.
 

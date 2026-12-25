@@ -1,4 +1,4 @@
-const cacheName = "cape-ann-v1";
+const cacheName = "cape-ann-v2";
 const home = new URL("./", self.location.href).href;
 self.addEventListener("install", (e) =>
   e.waitUntil(
@@ -26,7 +26,14 @@ self.addEventListener("install", (e) =>
     })(),
   ),
 );
-self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (e) =>
+  e.waitUntil(
+    (async () => {
+      await caches.delete("cape-ann-v1");
+      await self.clients.claim();
+    })(),
+  ),
+);
 async function forecast(cache) {
   const url = home + "forecast.json";
   try {
