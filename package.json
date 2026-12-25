@@ -1,0 +1,39 @@
+{
+  "name": "cape-ann-current",
+  "version": "1.0.0",
+  "description": "Hourly coastal conditions and surface current forecasts for Cape Ann, Massachusetts.",
+  "main": "index.js",
+  "scripts": {
+    "test": "python -m unittest && node tests/field.mjs",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/isaackiniti101-blip/cape-ann-current.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/isaackiniti101-blip/cape-ann-current/issues"
+  },
+  "homepage": "https://github.com/isaackiniti101-blip/cape-ann-current#readme",
+  "dependencies": {
+    "@types/d3-selection": "^3.0.14",
+    "@types/d3-zoom": "^3.0.9",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "d3-selection": "^3.0.1",
+    "d3-zoom": "^3.0.1",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  }
+}

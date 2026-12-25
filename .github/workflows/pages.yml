@@ -1,0 +1,60 @@
+name: Cape Ann forecast
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '37 2,8,14,20 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: cape-ann-pages
+  cancel-in-progress: false
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: pip install -r requirements.txt
+      - run: npm ci
+      - run: npm test
+      - uses: actions/cache/restore@v4
+        with:
+          path: public/forecast.json
+          key: gomofs-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: gomofs-v1-
+      - id: process
+        run: |
+          if python forecast.py; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          elif test -s public/forecast.json; then
+            python -c 'import forecast as f; f.validate(f.json.loads(f.target.read_text()))'
+            echo "::warning::Keeping cached forecast"
+          else
+            exit 1
+          fi
+      - uses: actions/cache/save@v4
+        if: steps.process.outputs.fresh == 'true'
+        with:
+          path: public/forecast.json
+          key: gomofs-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deployment
+        uses: actions/deploy-pages@v4
